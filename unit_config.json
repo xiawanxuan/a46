@@ -1,0 +1,25 @@
+{
+    "wavelength": {
+        "nm": { "factor": 1.0, "label": "nm" },
+        "um": { "factor": 0.001, "label": "μm" },
+        "cm-1": { "factor": "auto", "label": "cm⁻¹", "convert": "nm_to_wavenumber" }
+    },
+    "absorbance": {
+        "AU": { "factor": 1.0, "label": "AU" },
+        "mAU": { "factor": 1000.0, "label": "mAU" }
+    },
+    "transmittance": {
+        "%": { "factor": 1.0, "label": "%" },
+        "ratio": { "factor": 100.0, "label": "T" }
+    },
+    "intensity": {
+        "counts": { "factor": 1.0, "label": "counts" },
+        "mV": { "factor": 1.0, "label": "mV" }
+    },
+    "conversions": {
+        "nm_to_wavenumber": "lambda wl: 1e7 / wl if wl != 0 else 0",
+        "wavenumber_to_nm": "lambda wn: 1e7 / wn if wn != 0 else 0",
+        "absorbance_to_transmittance": "lambda a: 10 ** (-a) * 100",
+        "transmittance_to_absorbance": "lambda t: -numpy.log10(t / 100) if t > 0 else float('inf')"
+    }
+}
