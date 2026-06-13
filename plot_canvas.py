@@ -79,6 +79,10 @@ class SpectrumCanvas(FigureCanvas):
         self.ax.clear()
         self._peak_valley_results.clear()
 
+        all_wl = []
+        all_y = []
+        plot_data_list = []
+
         for idx, spec in enumerate(self._spectra):
             color = COLOR_PALETTE[idx % len(COLOR_PALETTE)]
 
@@ -96,11 +100,62 @@ class SpectrumCanvas(FigureCanvas):
 
             wl = convert_wavelength_unit(wl, "nm", self._x_unit)
 
-            self.ax.plot(wl, y_data, color=color, linewidth=self._line_width,
-                         label=spec.name, alpha=0.9)
+            plot_data_list.append((wl, y_data, color, spec.name, idx))
+            all_wl.append(wl)
+            all_y.append(y_data)
 
-            pv = calculate_peak_valley(wl, y_data)
-            self._peak_valley_results[spec.name] = pv
+        if all_wl:
+            wl_concat = np.concatenate([w[np.isfinite(w)] for w in all_wl])
+            y_concat = np.concatenate([y[np.isfinite(y)] for y in all_y])
+
+            if wl_concat.size > 0:
+                wl_min_auto = float(np.nanmin(wl_concat))
+                wl_max_auto = float(np.nanmax(wl_concat))
+                if wl_min_auto == wl_max_auto:
+                    wl_max_auto = wl_min_auto + 1.0
+                wl_pad = (wl_max_auto - wl_min_auto) * 0.02
+                if self._x_unit in ("cm-1",):
+                    wl_max_auto += wl_pad
+                    wl_min_auto = max(wl_min_auto - wl_pad, wl_min_auto * 0.98 if wl_min_auto > 0 else 0.0)
+                else:
+                    if wl_min_auto >= 0 and wl_min_auto - wl_pad < 0:
+                        wl_min_auto = 0.0
+                    else:
+                        wl_min_auto -= wl_pad
+                    wl_max_auto += wl_pad
+            else:
+                wl_min_auto = 0.0
+                wl_max_auto = 1.0
+
+            if y_concat.size > 0:
+                y_min_auto = float(np.nanmin(y_concat))
+                y_max_auto = float(np.nanmax(y_concat))
+                if y_min_auto == y_max_auto:
+                    y_max_auto = y_min_auto + 1.0
+                y_pad = (y_max_auto - y_min_auto) * 0.05
+                if self._y_mode == "transmittance" and self._y_unit in ("%", "T"):
+                    y_min_auto = max(0.0, y_min_auto - y_pad)
+                elif self._y_mode == "absorbance" and 0 < y_min_auto < (y_max_auto - y_min_auto) * 0.1:
+                    y_min_auto = 0.0
+                else:
+                    y_min_auto -= y_pad
+                y_max_auto += y_pad
+            else:
+                y_min_auto = 0.0
+                y_max_auto = 1.0
+
+        for wl, y_data, color, name, idx in plot_data_list:
+            valid_mask = np.isfinite(wl) & np.isfinite(y_data)
+            wl_clean = wl[valid_mask]
+            y_clean = y_data[valid_mask]
+            if wl_clean.size == 0:
+                continue
+
+            self.ax.plot(wl_clean, y_clean, color=color, linewidth=self._line_width,
+                         label=name, alpha=0.9)
+
+            pv = calculate_peak_valley(wl_clean, y_clean)
+            self._peak_valley_results[name] = pv
 
             if pv["peaks"]:
                 peak_wl = [p["wavelength"] for p in pv["peaks"][:3]]
@@ -114,6 +169,17 @@ class SpectrumCanvas(FigureCanvas):
                 self.ax.scatter(valley_wl, valley_val, color=color, marker="v",
                                 s=50, zorder=5, edgecolors="black", linewidths=0.5)
 
+        if all_wl:
+            final_x_min = x_min if x_min is not None else wl_min_auto
+            final_x_max = x_max if x_max is not None else wl_max_auto
+            if final_x_min != final_x_max:
+                self.ax.set_xlim(final_x_min, final_x_max)
+
+            final_y_min = y_min if y_min is not None else y_min_auto
+            final_y_max = y_max if y_max is not None else y_max_auto
+            if final_y_min != final_y_max:
+                self.ax.set_ylim(final_y_min, final_y_max)
+
         x_labels = {"nm": "波长 (nm)", "um": "波长 (μm)", "cm-1": "波数 (cm⁻¹)"}
         y_labels = {"AU": "吸光度 (AU)", "mAU": "吸光度 (mAU)", "%": "透射率 (%)", "T": "透射率 (T)"}
 
@@ -122,15 +188,6 @@ class SpectrumCanvas(FigureCanvas):
         self.ax.set_title("光谱对比图谱", fontsize=14)
         self.ax.grid(self._show_grid, alpha=0.3)
         self.ax.tick_params(labelsize=10)
-
-        if x_min is not None or x_max is not None:
-            xmin = x_min if x_min is not None else self.ax.get_xlim()[0]
-            xmax = x_max if x_max is not None else self.ax.get_xlim()[1]
-            self.ax.set_xlim(xmin, xmax)
-        if y_min is not None or y_max is not None:
-            ymin = y_min if y_min is not None else self.ax.get_ylim()[0]
-            ymax = y_max if y_max is not None else self.ax.get_ylim()[1]
-            self.ax.set_ylim(ymin, ymax)
 
         if self._show_legend and self._spectra:
             self.ax.legend(loc="best", fontsize=9, framealpha=0.8)
