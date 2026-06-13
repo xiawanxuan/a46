@@ -297,9 +297,12 @@ class MainWindow(QMainWindow):
         btn_layout = QHBoxLayout()
         self.btnAddFiles = QPushButton("添加文件")
         self.btnAddFiles.setToolTip("导入光谱原始数据文件 (CSV/SPC/TXT)")
+        self.btnAddFolder = QPushButton("添加文件夹")
+        self.btnAddFolder.setToolTip("批量导入文件夹内所有光谱文件")
         self.btnRemoveFile = QPushButton("移除")
         self.btnClearAll = QPushButton("清空")
         btn_layout.addWidget(self.btnAddFiles)
+        btn_layout.addWidget(self.btnAddFolder)
         btn_layout.addWidget(self.btnRemoveFile)
         btn_layout.addWidget(self.btnClearAll)
         layout.addLayout(btn_layout)
@@ -452,8 +455,11 @@ class MainWindow(QMainWindow):
         file_menu = menubar.addMenu("文件(&F)")
         self.actionOpenFiles = QAction("打开光谱文件(&O)...", self)
         self.actionOpenFiles.setShortcut("Ctrl+O")
+        self.actionOpenFolder = QAction("打开文件夹...(&B)", self)
+        self.actionOpenFolder.setShortcut("Ctrl+B")
         self.actionExportCSV = QAction("导出 CSV(&C)...", self)
         self.actionExportExcel = QAction("导出 Excel(&E)...", self)
+        self.actionBatchExport = QAction("批量导出 Excel 汇总...(&M)", self)
         self.actionExportPNG = QAction("导出高清 PNG(&P)...", self)
         self.actionExportPNG.setShortcut("Ctrl+P")
         self.actionExportReport = QAction("导出分析报告(&R)...", self)
@@ -461,9 +467,11 @@ class MainWindow(QMainWindow):
         self.actionExit.setShortcut("Ctrl+Q")
 
         file_menu.addAction(self.actionOpenFiles)
+        file_menu.addAction(self.actionOpenFolder)
         file_menu.addSeparator()
         file_menu.addAction(self.actionExportCSV)
         file_menu.addAction(self.actionExportExcel)
+        file_menu.addAction(self.actionBatchExport)
         file_menu.addAction(self.actionExportPNG)
         file_menu.addAction(self.actionExportReport)
         file_menu.addSeparator()
@@ -489,6 +497,7 @@ class MainWindow(QMainWindow):
 
     def _connect_signals(self):
         self.btnAddFiles.clicked.connect(self._on_add_files)
+        self.btnAddFolder.clicked.connect(self._on_add_folder)
         self.btnRemoveFile.clicked.connect(self._on_remove_file)
         self.btnClearAll.clicked.connect(self._on_clear_all)
         self.btnRefreshPlot.clicked.connect(self._on_refresh_plot)
@@ -500,8 +509,10 @@ class MainWindow(QMainWindow):
         self.chkLegend.stateChanged.connect(self._on_refresh_plot)
 
         self.actionOpenFiles.triggered.connect(self._on_add_files)
+        self.actionOpenFolder.triggered.connect(self._on_add_folder)
         self.actionExportCSV.triggered.connect(self._on_export_csv)
         self.actionExportExcel.triggered.connect(self._on_export_excel)
+        self.actionBatchExport.triggered.connect(self._on_batch_export_summary)
         self.actionExportPNG.triggered.connect(self._on_export_png)
         self.actionExportReport.triggered.connect(self._on_export_report)
         self.actionExit.triggered.connect(self.close)
@@ -579,6 +590,49 @@ class MainWindow(QMainWindow):
         self._refresh_file_tree()
         self._refresh_canvas()
         self._update_status(f"成功加载 {loaded} 个光谱文件")
+
+    def _on_add_folder(self):
+        last_dir = self._config.get("last_open_dir", "")
+        dirpath = QFileDialog.getExistingDirectory(self, "选择光谱数据文件夹", last_dir)
+        if not dirpath:
+            return
+
+        self._config["last_open_dir"] = dirpath
+        save_config(self._config)
+
+        self._update_status("正在扫描文件夹...")
+
+        from batch_processor import scan_directory, batch_parse_directory
+
+        filepaths = scan_directory(dirpath, recursive=True)
+        if not filepaths:
+            QMessageBox.information(self, "提示", "该文件夹中没有找到支持的光谱文件")
+            self._update_status("未找到光谱文件")
+            return
+
+        self._update_status(f"正在加载 {len(filepaths)} 个光谱文件...")
+        result = batch_parse_directory(dirpath, recursive=True)
+        loaded = result.parsed_files
+        failed = result.failed_files
+
+        existing_names = {s.name for s in self._spectra}
+        for spec in result.spectra:
+            if spec.name in existing_names:
+                base_name = spec.name
+                i = 1
+                while f"{base_name}_{i}" in existing_names:
+                    i += 1
+                spec.name = f"{base_name}_{i}"
+                existing_names.add(spec.name)
+            self._spectra.append(spec)
+
+        self._refresh_file_tree()
+        self._refresh_canvas()
+
+        status_msg = f"已加载 {loaded} 个光谱文件"
+        if failed > 0:
+            status_msg += f"，失败 {failed} 个"
+        self._update_status(status_msg)
 
     def _on_remove_file(self):
         items = self.fileTree.selectedItems()
@@ -828,6 +882,23 @@ class MainWindow(QMainWindow):
             y_unit = self.comboYUnit.currentText()
             export_report(self._spectra, filepath, x_unit, y_mode, y_unit)
             self._update_status(f"已导出报告: {filepath}")
+
+    def _on_batch_export_summary(self):
+        if not self._spectra:
+            QMessageBox.information(self, "提示", "没有可导出的数据")
+            return
+        filepath, _ = QFileDialog.getSaveFileName(
+            self, "批量导出 Excel 汇总", "", "Excel 文件 (*.xlsx)"
+        )
+        if filepath:
+            x_unit = self.comboXUnit.currentText()
+            y_mode = Y_MODE_MAP.get(self.comboYMode.currentText(), "absorbance")
+            try:
+                from batch_processor import batch_export_summary_excel
+                batch_export_summary_excel(self._spectra, filepath, x_unit, y_mode)
+                self._update_status(f"已导出批量汇总: {filepath}")
+            except ImportError as e:
+                QMessageBox.warning(self, "错误", str(e))
 
     def _on_device_config(self):
         dlg = DeviceConfigDialog(self)
